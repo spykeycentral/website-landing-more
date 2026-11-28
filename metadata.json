@@ -1,0 +1,6 @@
+{
+  "name": "Remix E-commerce Landing Page",
+  "description": "E-commerce landing that allows adding new products and services seamlessly\n",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
