@@ -1,7 +1,9 @@
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
+  useMemo,
   useState,
   type ReactNode,
 } from 'react';
@@ -37,7 +39,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => unsubscribe();
   }, []);
 
-  const signInWithGoogle = async (): Promise<User | null> => {
+  const signInWithGoogle = useCallback(async (): Promise<User | null> => {
     setAuthError(null);
     try {
       const cred = await signInWithPopup(auth, googleAuthProvider);
@@ -50,32 +52,31 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setAuthError(msg);
       return null;
     }
-  };
+  }, []);
 
-  const signOutUser = async () => {
+  const signOutUser = useCallback(async () => {
     setAuthError(null);
     await signOut(auth);
-  };
+  }, []);
 
-  const getIdToken = async (): Promise<string | null> => {
+  const getIdToken = useCallback(async (): Promise<string | null> => {
     if (!auth.currentUser) return null;
     return await auth.currentUser.getIdToken();
-  };
+  }, []);
 
-  return (
-    <AuthContext.Provider
-      value={{
-        user,
-        loading,
-        authError,
-        signInWithGoogle,
-        signOutUser,
-        getIdToken,
-      }}
-    >
-      {children}
-    </AuthContext.Provider>
+  const value = useMemo(
+    () => ({
+      user,
+      loading,
+      authError,
+      signInWithGoogle,
+      signOutUser,
+      getIdToken,
+    }),
+    [user, loading, authError, signInWithGoogle, signOutUser, getIdToken]
   );
+
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 
 export function useAuth(): AuthContextValue {

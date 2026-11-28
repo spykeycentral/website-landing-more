@@ -1,9 +1,11 @@
+import { EventEmitter } from 'node:events';
 import express from 'express';
 import path from 'path';
 import { GoogleGenAI } from '@google/genai';
 import type { Content, GenerateContentResponse } from '@google/genai';
 import { optionalAuth, requireAuth } from './src/middleware/auth.ts';
 import type { AuthRequest } from './src/middleware/auth.ts';
+import { closePool } from './src/db/index.ts';
 import { getOrCreateUser } from './src/db/users.ts';
 import {
   advanceOrderStatus,
@@ -16,6 +18,8 @@ import {
 } from './src/db/queries.ts';
 
 const PORT = Number(process.env.PORT) || 3000;
+const orderEvents = new EventEmitter();
+orderEvents.setMaxListeners(100);
 
 interface ChatHistoryEntry {
   role: 'user' | 'model';
@@ -48,12 +52,12 @@ const ROLE_INSTRUCTIONS: Record<'advisor' | 'care' | 'search', string> = {
     '- Capacities & pricing: 750 ml ($42, compact everyday carry and pack side-pocket fit), 950 ml ($48, 520 g empty weight, balanced all-day trail and commute size), 1.2 L ($54, full-day backcountry and camp capacity).',
     '- Finishes: Alpine Sage (matte olive-sage powder coat), Basalt Black (matte deep charcoal powder coat), Glacier Silver (mineral brushed silver finish).',
     '- Construction: 18/8 pro-grade double-wall vacuum-insulated stainless steel, 24h cold retention (down to 4°C), 12h hot retention (up to 85°C), zero exterior condensation, dual-threaded leakproof chug lid with integrated carry loop, lifetime replacement warranty.',
-    'Stick strictly to verified Material Flask specifications. Do not invent unverified dimensions or unsupported claims.',
+    'Stick strictly to verified Material Flask specifications for the product itself. When asked about external topics like trail weather, regional conditions, hydration science, or gear comparisons, use Google Search grounding for up-to-date information.',
   ].join('\n'),
   care: [
     'You are the Material Flask Thermal & Care Specialist.',
     'Advise customers on maximizing thermal retention (e.g., pre-chilling with ice water or pre-warming with hot water for 3 minutes before filling), cleaning the 18/8 stainless steel interior, maintaining the dual-threaded chug lid and silicone seal, caring for the matte powder coat, and using the lifetime replacement warranty.',
-    'Keep responses practical, concise (2 to 4 sentences or short steps), and grounded in Material Flask specs (18/8 double-wall steel, 24h cold / 12h hot, leakproof chug lid).',
+    'Keep responses practical, concise (2 to 4 sentences or short steps), and grounded in Material Flask specs (18/8 double-wall steel, 24h cold / 12h hot, leakproof chug lid). Use Google Search grounding if asked about external cleaning chemistry, food-safety standards, or climate-specific care.',
   ].join('\n'),
   search: [
     'You are the Material Flask Trail & Outdoor Research Assistant.',
@@ -159,7 +163,7 @@ async function startServer() {
         : body?.roleId === 'search'
           ? 'search'
           : 'advisor';
-    const enableSearch = roleId === 'search' || body?.useSearch === true;
+    const enableSearch = roleId === 'search' || body?.useSearch !== false;
 
     const rawHistory = Array.isArray(body?.history)
       ? (body.history as ChatHistoryEntry[])
@@ -449,6 +453,7 @@ async function startServer() {
         req.user?.name
       );
       const order = await createOrder(dbUser.id, totalPrice, verifiedItems);
+      orderEvents.emit(`user:${dbUser.id}`, order);
       res.status(201).json({ order });
     } catch (error) {
       const msg =
@@ -487,39 +492,52 @@ async function startServer() {
     let closed = false;
     let lastSignature = '';
 
-    const pushLatest = async (force: boolean) => {
+    const writeOrderEvent = (order: Awaited<ReturnType<typeof getLatestUserOrder>>) => {
       if (closed || res.writableEnded) return;
-      try {
-        const latest = await getLatestUserOrder(dbUserId);
+      const signature = order ? `${order.id}:${order.status}` : 'none';
+      if (signature === lastSignature) return;
+      lastSignature = signature;
+      res.write(`data: ${JSON.stringify({ order })}\n\n`);
+    };
+
+    try {
+      const latest = await getLatestUserOrder(dbUserId);
+      if (!closed && !res.writableEnded) {
         const signature = latest ? `${latest.id}:${latest.status}` : 'none';
-        if (force || signature !== lastSignature) {
-          lastSignature = signature;
-          res.write(`data: ${JSON.stringify({ order: latest })}\n\n`);
-        }
-      } catch (error) {
+        lastSignature = signature;
+        res.write(`data: ${JSON.stringify({ order: latest })}\n\n`);
+      }
+    } catch (error) {
+      if (!closed && !res.writableEnded) {
         const msg =
           error instanceof Error ? error.message : 'Unable to sync order status.';
         res.write(`data: ${JSON.stringify({ error: msg })}\n\n`);
       }
+    }
+
+    const eventKey = `user:${dbUserId}`;
+    const onOrderUpdate = (
+      updatedOrder: Awaited<ReturnType<typeof getLatestUserOrder>>
+    ) => {
+      writeOrderEvent(updatedOrder);
     };
-
-    await pushLatest(true);
-
-    const pollTimer = setInterval(() => {
-      void pushLatest(false);
-    }, 4000);
+    orderEvents.on(eventKey, onOrderUpdate);
 
     const keepaliveTimer = setInterval(() => {
       if (!closed && !res.writableEnded) {
         res.write(': keepalive\n\n');
       }
-    }, 20000);
+    }, 25000);
 
-    req.on('close', () => {
+    const cleanup = () => {
+      if (closed) return;
       closed = true;
-      clearInterval(pollTimer);
+      orderEvents.off(eventKey, onOrderUpdate);
       clearInterval(keepaliveTimer);
-    });
+    };
+
+    req.on('close', cleanup);
+    res.on('close', cleanup);
   });
 
   app.post('/api/orders/:id/advance', requireAuth, async (req: AuthRequest, res) => {
@@ -545,6 +563,7 @@ async function startServer() {
         res.status(404).json({ error: 'Order not found.' });
         return;
       }
+      orderEvents.emit(`user:${dbUser.id}`, updated);
       res.json({ order: updated });
     } catch (error) {
       const msg =
@@ -569,8 +588,21 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  const server = app.listen(PORT, '0.0.0.0', () => {
     console.log(`Material Flask server running on http://0.0.0.0:${PORT}`);
+  });
+
+  const shutdown = async () => {
+    server.close();
+    await closePool().catch(() => {});
+    process.exit(0);
+  };
+
+  process.once('SIGTERM', () => {
+    void shutdown();
+  });
+  process.once('SIGINT', () => {
+    void shutdown();
   });
 }
 

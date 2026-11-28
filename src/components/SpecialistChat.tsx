@@ -57,7 +57,7 @@ export function SpecialistChat({
   activePrice,
 }: SpecialistChatProps) {
   const [roleMode, setRoleMode] = useState<ChatRoleMode>('advisor');
-  const [useSearch, setUseSearch] = useState<boolean>(false);
+  const [useSearch, setUseSearch] = useState<boolean>(true);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState('');
   const [isStreaming, setIsStreaming] = useState(false);

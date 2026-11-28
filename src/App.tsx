@@ -10,6 +10,7 @@ import {
   OrderTrackingCard,
   type TrackedOrder,
 } from './components/OrderTrackingCard';
+import { ThermalComparisonModal } from './components/ThermalComparisonModal';
 import { useAuth } from './context/AuthContext';
 
 gsap.registerPlugin(ScrollTrigger);
@@ -86,6 +87,7 @@ export default function App() {
   const [bag, setBag] = useState<BagItem[]>([]);
   const [drawerOpen, setDrawerOpen] = useState<boolean>(false);
   const [chatOpen, setChatOpen] = useState<boolean>(false);
+  const [comparisonOpen, setComparisonOpen] = useState<boolean>(false);
   const [checkedOut, setCheckedOut] = useState<boolean>(false);
   const [orderSubmitting, setOrderSubmitting] = useState<boolean>(false);
   const [orderError, setOrderError] = useState<string | null>(null);
@@ -207,6 +209,61 @@ export default function App() {
     const gsapCtx = gsap.context(() => {
       if (prefersReduced) return;
 
+      const heroTl = gsap.timeline({
+        defaults: { ease: 'power3.out' },
+      });
+
+      heroTl
+        .from('#hero .hero-title', {
+          y: 28,
+          opacity: 0,
+          duration: 0.72,
+          clearProps: 'transform,opacity',
+        })
+        .from(
+          '#hero .hero-sub',
+          {
+            y: 22,
+            opacity: 0,
+            duration: 0.64,
+            clearProps: 'transform,opacity',
+          },
+          '-=0.48'
+        )
+        .from(
+          '#hero .hero-actions .btn',
+          {
+            y: 16,
+            opacity: 0,
+            scale: 0.97,
+            duration: 0.52,
+            stagger: 0.1,
+            clearProps: 'transform,opacity',
+          },
+          '-=0.4'
+        )
+        .from(
+          '#hero #hero-flask-img',
+          {
+            y: 20,
+            scale: 0.96,
+            opacity: 0,
+            duration: 0.75,
+            clearProps: 'transform,opacity',
+          },
+          0.1
+        )
+        .from(
+          '#hero .hero-swatches',
+          {
+            y: 12,
+            opacity: 0,
+            duration: 0.5,
+            clearProps: 'transform,opacity',
+          },
+          '-=0.42'
+        );
+
       const frames = frameRefs.current.filter(
         (el): el is HTMLElement => el !== null
       );
@@ -298,13 +355,14 @@ export default function App() {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (comparisonOpen) setComparisonOpen(false);
         if (drawerOpen) setDrawerOpen(false);
         if (chatOpen) setChatOpen(false);
       }
     };
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
-  }, [drawerOpen, chatOpen]);
+  }, [comparisonOpen, drawerOpen, chatOpen]);
 
   const selectStage = (idx: number) => {
     stageIdxRef.current = idx;
@@ -988,15 +1046,41 @@ export default function App() {
                 </button>
               </div>
 
-              <div className="thermal-metrics">
-                <div className="metric-item">
-                  <span className="metric-value">4°C</span>
-                  <span className="metric-label">Cold retention</span>
+              <div className="thermal-metrics-row">
+                <div className="thermal-metrics">
+                  <div className="metric-item">
+                    <span className="metric-value">4°C</span>
+                    <span className="metric-label">Cold retention</span>
+                  </div>
+                  <div className="metric-item">
+                    <span className="metric-value">85°C</span>
+                    <span className="metric-label">Heat retention</span>
+                  </div>
                 </div>
-                <div className="metric-item">
-                  <span className="metric-value">85°C</span>
-                  <span className="metric-label">Heat retention</span>
-                </div>
+
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm expand-comparison-btn"
+                  onClick={() => setComparisonOpen(true)}
+                >
+                  <span>Expand Comparison</span>
+                  <svg
+                    width="15"
+                    height="15"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <polyline points="15 3 21 3 21 9" />
+                    <polyline points="9 21 3 21 3 15" />
+                    <line x1="21" y1="3" x2="14" y2="10" />
+                    <line x1="3" y1="21" x2="10" y2="14" />
+                  </svg>
+                </button>
               </div>
             </div>
           </div>
@@ -1511,6 +1595,15 @@ export default function App() {
         activeFinishName={FINISH_META[finish].name}
         activeSize={size}
         activePrice={price}
+      />
+
+      <ThermalComparisonModal
+        open={comparisonOpen}
+        onClose={() => setComparisonOpen(false)}
+        onSelectOrder={() => {
+          setComparisonOpen(false);
+          document.getElementById('order')?.scrollIntoView({ behavior: 'smooth' });
+        }}
       />
     </>
   );

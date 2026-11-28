@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 
 export interface TrackedOrder {
@@ -72,6 +72,12 @@ export function OrderTrackingCard({
   const [advancing, setAdvancing] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
+  const userUid = user?.uid ?? null;
+  const getIdTokenRef = useRef(getIdToken);
+  const onOrderSyncedRef = useRef(onOrderSynced);
+  getIdTokenRef.current = getIdToken;
+  onOrderSyncedRef.current = onOrderSynced;
+
   useEffect(() => {
     if (initialOrder) {
       setTrackedOrder(initialOrder);
@@ -79,7 +85,7 @@ export function OrderTrackingCard({
   }, [initialOrder]);
 
   useEffect(() => {
-    if (!open || !user) {
+    if (!open || !userUid) {
       setStreamState('idle');
       return;
     }
@@ -89,7 +95,7 @@ export function OrderTrackingCard({
 
     const connectStream = async () => {
       try {
-        const token = await getIdToken();
+        const token = await getIdTokenRef.current();
         if (!token || !active) return;
 
         const response = await fetch('/api/orders/latest/stream', {
@@ -138,7 +144,7 @@ export function OrderTrackingCard({
             if (parsed.order !== undefined) {
               setTrackedOrder(parsed.order);
               if (parsed.order) {
-                onOrderSynced(parsed.order);
+                onOrderSyncedRef.current(parsed.order);
               }
             }
           }
@@ -157,7 +163,7 @@ export function OrderTrackingCard({
       active = false;
       controller.abort();
     };
-  }, [open, user, getIdToken, onOrderSynced]);
+  }, [open, userUid]);
 
   const handleAdvanceStatus = async () => {
     if (!trackedOrder || advancing) return;
